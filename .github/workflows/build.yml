@@ -57,6 +57,12 @@ jobs:
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
 
+          if [ "$(uname -m)" = "x86_64" ]; then
+            BAZEL_VER=$(python3 -c 'import json; print(json.load(open("versions.json"))["bazel"].split(":")[0])')
+            X86_SHA=$(curl -fsSL "https://github.com/bazelbuild/bazel/releases/download/${BAZEL_VER}/bazel-${BAZEL_VER}-darwin-x86_64.sha256" | awk '{print $1}')
+            python3 -c 'import json,sys; d=json.load(open("versions.json")); d["bazel"]=f"{sys.argv[1]}:{sys.argv[2]}"; json.dump(d, open("versions.json","w"), indent=4)' "$BAZEL_VER" "$X86_SHA"
+          fi
+
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
             --bazelUserRoot="$BAZEL_USER_ROOT" \
