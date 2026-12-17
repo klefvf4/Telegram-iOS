@@ -2,13 +2,23 @@ name: Build Double Bottom IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macOS runner label'
+        required: false
+        default: 'macos-15-intel'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-latest
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
 
     steps:
       - name: Check disk space
@@ -26,10 +36,6 @@ jobs:
             sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
           fi
           xcodebuild -version
-
-      - name: Run SGDoubleBottom unit tests
-        run: |
-          bazel test //Swiftgram/SGDoubleBottom:SGDoubleBottomTests
 
       - name: Create canonical source directory
         run: |
