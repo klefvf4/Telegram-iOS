@@ -3,6 +3,7 @@ import SGLogging
 import SGSimpleSettings
 import SGStrings
 import SGAPIToken
+import SGDoubleBottom
 
 import SGItemListUI
 import Foundation
@@ -129,6 +130,7 @@ private enum SGSliderSetting: String {
 private enum SGDisclosureLink: String {
     case contentSettings
     case languageSettings
+    case doubleBottom
 }
 
 private struct PeerNameColorScreenState: Equatable {
@@ -334,6 +336,9 @@ private func SGControllerEntries(presentationData: PresentationData, callListSet
     entries.append(.toggle(id: id.count, section: .other, settingName: .hidePhoneInSettings, value: SGSimpleSettings.shared.hidePhoneInSettings, text: i18n("Settings.HidePhoneInSettingsUI", lang), enabled: true))
     entries.append(.notice(id: id.count, section: .other, text: i18n("Settings.HidePhoneInSettingsUI.Notice", lang)))
     entries.append(.toggle(id: id.count, section: .other, settingName: .hideAccountInNotifications, value: SGSimpleSettings.shared.hideAccountInNotifications, text: i18n("Settings.HideAccountInNotifications", lang), enabled: true))
+    if DoubleBottomSessionManager.shared.shouldExposeSettingsEntry || !DoubleBottomSessionManager.shared.currentConfig.isEnabled {
+        entries.append(.disclosure(id: id.count, section: .other, link: .doubleBottom, text: "Double Bottom"))
+    }
     
     return filterSGItemListUIEntrires(entries: entries, by: state.searchQuery)
 }
@@ -696,6 +701,8 @@ public func sgSettingsController(context: AccountContext/*, focusOnItemTag: Int?
                     }
                     strongContext.sharedContext.applicationBindings.openUrl(url)
                 })
+            case .doubleBottom:
+                presentDoubleBottomSettings(context: context)
         }
     }, searchInput: { searchQuery in
         updateState { state in

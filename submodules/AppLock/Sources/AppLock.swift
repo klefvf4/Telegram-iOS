@@ -14,6 +14,7 @@ import FastBlur
 import AppLockState
 import PassKit
 import PasscodeCore
+import SGDoubleBottom
 
 private func isLocked(passcodeSettings: PresentationPasscodeSettings, state: LockState) -> Bool {
     if state.isManuallyLocked {
@@ -417,6 +418,7 @@ public final class AppLockContextImpl: AppLockContext {
     }
     
     public func lock() {
+        DoubleBottomSessionManager.shared.handleAppLocked()
         PasscodeSession.setApplicationAvailable(false)
         self.updateLockState { state in
             // Face ID may still send active events after the user manually locks.

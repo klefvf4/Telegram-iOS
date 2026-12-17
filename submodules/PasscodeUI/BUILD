@@ -31,6 +31,7 @@ swift_library(
         "//submodules/MonotonicTime",
         "//submodules/GradientBackground",
         "//submodules/PasscodeCore",
+        "//Swiftgram/SGDoubleBottom:SGDoubleBottom",
     ],
     visibility = [
         "//visibility:public",

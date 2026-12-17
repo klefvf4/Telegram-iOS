@@ -12,6 +12,7 @@ import TelegramStringFormatting
 import PasscodeCore
 import LocalAuthentication
 import MonotonicTime
+import SGDoubleBottom
 
 public final class PasscodeEntryControllerPresentationArguments {
     let animated: Bool
@@ -240,6 +241,21 @@ public final class PasscodeEntryController: ViewController {
         let scope = self.authenticationScope
         let lifetime = self.authenticationLifetime
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            if scope == .appUnlock,
+               let restrictedProfile = DoubleBottomSessionManager.shared.matchRestrictedProfile(passcode: code) {
+                DispatchQueue.main.async {
+                    guard let self, self.authenticationLifecycle.acceptsResult(generation: generation) else { return }
+                    self.checkingCode = false
+                    self.controllerNode.isUserInteractionEnabled = true
+                    DoubleBottomSessionManager.shared.activateProfile(restrictedProfile)
+                    if self.completed != nil {
+                        self.finishAuthentication(.success(nil))
+                    } else {
+                        self.appLockContext.unlock()
+                    }
+                }
+                return
+            }
             let result: Result<PasscodeSession, Error> = Result {
                 switch challenge {
                 case let .numericalPassword(value):
@@ -260,6 +276,9 @@ public final class PasscodeEntryController: ViewController {
                 self.controllerNode.isUserInteractionEnabled = true
                 switch result {
                 case let .success(session):
+                    if scope == .appUnlock {
+                        DoubleBottomSessionManager.shared.activateFullAccess()
+                    }
                     if self.authenticated != nil {
                         self.finishAuthentication(.success(session))
                     } else {

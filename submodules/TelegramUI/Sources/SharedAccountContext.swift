@@ -3,6 +3,7 @@ import SGIAP
 import SGPayWall
 import SGProUI
 import SGSimpleSettings
+import SGDoubleBottom
 //
 import Foundation
 import UIKit
@@ -203,7 +204,19 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private var activeAccountsValue: (primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?)?
     private let activeAccountsPromise = Promise<(primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?)>()
     public var activeAccountContexts: Signal<(primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?), NoError> {
-        return self.activeAccountsPromise.get()
+        return combineLatest(self.activeAccountsPromise.get(), SGDoubleBottomSignalBridge.shared.modeSignal)
+        |> map { value, mode in
+            guard case .restricted = mode else {
+                return value
+            }
+            let filtered = DoubleBottomSessionManager.shared.filterAccounts(value.accounts, id: { $0.1.account.peerId.toInt64() })
+            let resolvedPrimaryId = DoubleBottomSessionManager.shared.resolvePrimaryAccountId(
+                currentPrimaryId: value.primary?.account.peerId.toInt64(),
+                availableAccountIds: value.accounts.map { $0.1.account.peerId.toInt64() }
+            )
+            let resolvedPrimary = filtered.first(where: { $0.1.account.peerId.toInt64() == resolvedPrimaryId })?.1
+            return (primary: resolvedPrimary, accounts: filtered, currentAuth: value.currentAuth)
+        }
     }
     private let managedAccountDisposables = DisposableDict<AccountRecordId>()
     private let activeAccountsWithInfoPromise = Promise<(primary: AccountRecordId?, accounts: [AccountWithInfo])>()
@@ -1986,6 +1999,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     public func switchToAccount(id: AccountRecordId, fromSettingsController settingsController: ViewController? = nil, withChatListController chatListController: ViewController? = nil) {
+        if case .restricted = DoubleBottomSessionManager.shared.currentMode,
+           let targetPeerId = self.activeAccountsValue?.accounts.first(where: { $0.0 == id })?.1.account.peerId.toInt64(),
+           !DoubleBottomSessionManager.shared.isAccountVisible(targetPeerId) {
+            return
+        }
         if self.activeAccountsValue?.primary?.account.id == id {
             return
         }

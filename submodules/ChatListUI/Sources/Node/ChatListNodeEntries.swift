@@ -4,6 +4,7 @@ import TelegramCore
 import TelegramPresentationData
 import MergeLists
 import AccountContext
+import SGDoubleBottom
 
 enum ChatListNodeEntryId: Hashable {
     case Header
@@ -688,6 +689,12 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
             peerId = peerIdValue
             activityItemId = ChatListNodePeerInputActivities.ItemId(peerId: peerIdValue, threadId: threadIdValue)
             threadId = threadIdValue
+        }
+        
+        if let peerId = peerId,
+           case .restricted = DoubleBottomSessionManager.shared.currentMode,
+           !DoubleBottomSessionManager.shared.isChatVisible(accountId: accountPeerId.toInt64(), peerId: peerId.toInt64()) {
+            continue loop
         }
         
         if let savedMessagesPeer = savedMessagesPeer, let peerId = peerId, savedMessagesPeer.id == peerId || foundPeerIds.contains(peerId) {
