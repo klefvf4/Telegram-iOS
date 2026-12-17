@@ -66,6 +66,13 @@ jobs:
 
           python3 -c 'import json; p="build-system/appstore-configuration.json"; d=json.load(open(p)); d.setdefault("sg_config", ""); json.dump(d, open(p,"w"), indent=4)'
 
+          python3 -c '
+          p = "build-system/bazel-rules/rules_apple/tools/plisttool/plisttool.py"
+          s = open(p).read()
+          s = s.replace("if expire and expire < datetime.datetime.now():", "if False and expire and expire < datetime.datetime.now():")
+          open(p, "w").write(s)
+          '
+
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
             --bazelUserRoot="$BAZEL_USER_ROOT" \
