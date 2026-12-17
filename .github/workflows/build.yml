@@ -36,6 +36,7 @@ jobs:
             sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
           fi
           xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
 
       - name: Create canonical source directory
         run: |
@@ -78,23 +79,23 @@ jobs:
           OUTPUT_PATH="build/artifacts"
           rm -rf "$OUTPUT_PATH"
           mkdir -p "$OUTPUT_PATH"
-          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa; do
-            cp "$f" "$OUTPUT_PATH/Telegram.ipa"
-          done
-          ls -lh "$OUTPUT_PATH/Telegram.ipa"
+          FOUND_IPA=$(find bazel-out -path "*/bin/Telegram/*.ipa" | head -n 1)
+          test -n "$FOUND_IPA"
+          cp "$FOUND_IPA" "$OUTPUT_PATH/Swiftgram-DoubleBottom.ipa"
+          ls -lh "$OUTPUT_PATH/Swiftgram-DoubleBottom.ipa"
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Swiftgram-DoubleBottom-IPA
-          path: /Users/Shared/telegram-ios/build/artifacts/Telegram.ipa
+          path: /Users/Shared/telegram-ios/build/artifacts/Swiftgram-DoubleBottom.ipa
           retention-days: 30
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "double-bottom-${{ env.BUILD_NUMBER }}" \
-            /Users/Shared/telegram-ios/build/artifacts/Telegram.ipa \
+          gh release create "double-bottom-${{ env.BUILD_NUMBER }}-${{ github.run_number }}" \
+            /Users/Shared/telegram-ios/build/artifacts/Swiftgram-DoubleBottom.ipa \
             --title "Swiftgram Double Bottom (${{ env.APP_VERSION }} - ${{ env.BUILD_NUMBER }})" \
             --notes "Unsigned IPA with Double Bottom support. Install on iPhone using Sideloadly, AltStore, SideStore, or TrollStore."
