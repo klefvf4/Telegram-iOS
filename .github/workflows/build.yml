@@ -62,6 +62,14 @@ jobs:
             BAZEL_VER=$(python3 -c 'import json; print(json.load(open("versions.json"))["bazel"].split(":")[0])')
             X86_SHA=$(curl -fsSL "https://github.com/bazelbuild/bazel/releases/download/${BAZEL_VER}/bazel-${BAZEL_VER}-darwin-x86_64.sha256" | awk '{print $1}')
             python3 -c 'import json,sys; d=json.load(open("versions.json")); d["bazel"]=f"{sys.argv[1]}:{sys.argv[2]}"; json.dump(d, open("versions.json","w"), indent=4)' "$BAZEL_VER" "$X86_SHA"
+
+            python3 -c '
+            p = "MODULE.bazel"
+            s = open(p).read()
+            s = s.replace("wasi-sdk-33.0-arm64-macos", "wasi-sdk-33.0-x86_64-macos")
+            s = s.replace("85c997a2665ead91673b5bb88b7d0df3fc8900df3bfa244f720d478187bbdc78", "18f3f201ba9734e6a4455b0b6410690395a55e9ffa9f6f5066f66083a94b93b3")
+            open(p, "w").write(s)
+            '
           fi
 
           python3 -c 'import json; p="build-system/appstore-configuration.json"; d=json.load(open(p)); d.setdefault("sg_config", ""); json.dump(d, open(p,"w"), indent=4)'
