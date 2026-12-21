@@ -98,9 +98,14 @@ jobs:
           OUTPUT_PATH="build/artifacts"
           rm -rf "$OUTPUT_PATH"
           mkdir -p "$OUTPUT_PATH"
-          FOUND_IPA=$(find bazel-out -path "*/bin/Telegram/*.ipa" | head -n 1)
+          FOUND_IPA=""
+          if [ -f "bazel-bin/Telegram/Swiftgram.ipa" ]; then
+            FOUND_IPA="bazel-bin/Telegram/Swiftgram.ipa"
+          else
+            FOUND_IPA=$(find -L bazel-out -path "*/bin/Telegram/*.ipa" | head -n 1)
+          fi
           test -n "$FOUND_IPA"
-          cp "$FOUND_IPA" "$OUTPUT_PATH/Swiftgram-DoubleBottom.ipa"
+          cp -L "$FOUND_IPA" "$OUTPUT_PATH/Swiftgram-DoubleBottom.ipa"
           ls -lh "$OUTPUT_PATH/Swiftgram-DoubleBottom.ipa"
 
       - name: Upload IPA Artifact
