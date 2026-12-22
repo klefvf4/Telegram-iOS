@@ -72,7 +72,7 @@ jobs:
             '
           fi
 
-          python3 -c 'import json; p="build-system/appstore-configuration.json"; d=json.load(open(p)); d.setdefault("sg_config", ""); json.dump(d, open(p,"w"), indent=4)'
+          python3 -c 'import json; p="build-system/appstore-configuration.json"; d=json.load(open(p)); d.setdefault("sg_config", ""); d["enable_icloud"] = False; d["enable_siri"] = False; json.dump(d, open(p,"w"), indent=4)'
 
           python3 -c '
           p = "build-system/bazel-rules/rules_apple/tools/plisttool/plisttool.py"
