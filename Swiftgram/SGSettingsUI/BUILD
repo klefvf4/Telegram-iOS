@@ -23,6 +23,7 @@ swift_library(
 #        "//Swiftgram/SGAPI:SGAPI",
         "//Swiftgram/SGAPIToken:SGAPIToken",
         "//Swiftgram/SGDoubleBottom:SGDoubleBottom",
+        "//submodules/PasscodeCore:PasscodeCore",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/Display:Display",
         "//submodules/TelegramCore:TelegramCore",

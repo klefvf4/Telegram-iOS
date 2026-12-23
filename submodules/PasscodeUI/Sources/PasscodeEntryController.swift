@@ -405,6 +405,12 @@ public final class PasscodeEntryController: ViewController {
     
     public func requestBiometrics(force: Bool = false) {
         guard self.authenticationLifecycle.canAuthenticate else { return }
+        if self.authenticationScope == .appUnlock {
+            let dbConfig = DoubleBottomSessionManager.shared.currentConfig
+            if dbConfig.isEnabled && !dbConfig.profiles.isEmpty && dbConfig.biometricsPolicy == .disableWhenConfigured {
+                return
+            }
+        }
         if self.authenticateBiometrics != nil {
             guard case .enabled = self.biometrics else { return }
             self.requestSecureBiometrics()
@@ -458,6 +464,14 @@ public final class PasscodeEntryController: ViewController {
             }
             
             if result {
+                if strongSelf.authenticationScope == .appUnlock {
+                    guard DoubleBottomSessionManager.shared.handleBiometricUnlock() != nil else {
+                        strongSelf.hasOngoingBiometricsRequest = false
+                        strongSelf.skipNextBiometricsRequest = true
+                        strongSelf.ensureInputFocused()
+                        return
+                    }
+                }
                 strongSelf.controllerNode.animateSuccess()
                 
                 if strongSelf.completed != nil {

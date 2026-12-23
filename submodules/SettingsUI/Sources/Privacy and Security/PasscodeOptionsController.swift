@@ -1,5 +1,7 @@
 // MARK: Swiftgram
 import SGStrings
+import SGDoubleBottom
+import SGSettingsUI
 
 import Foundation
 import UIKit
@@ -27,13 +29,15 @@ private final class PasscodeOptionsControllerArguments {
     let changePasscodeTimeout: () -> Void
     let changeTouchId: (Bool) -> Void
     let changeWalletProtection: (Bool, Bool) -> Void
+    let openDoubleBottom: () -> Void
     
-    init(turnPasscodeOff: @escaping () -> Void, changePasscode: @escaping () -> Void, changePasscodeTimeout: @escaping () -> Void, changeTouchId: @escaping (Bool) -> Void, changeWalletProtection: @escaping (Bool, Bool) -> Void) {
+    init(turnPasscodeOff: @escaping () -> Void, changePasscode: @escaping () -> Void, changePasscodeTimeout: @escaping () -> Void, changeTouchId: @escaping (Bool) -> Void, changeWalletProtection: @escaping (Bool, Bool) -> Void, openDoubleBottom: @escaping () -> Void) {
         self.turnPasscodeOff = turnPasscodeOff
         self.changePasscode = changePasscode
         self.changePasscodeTimeout = changePasscodeTimeout
         self.changeTouchId = changeTouchId
         self.changeWalletProtection = changeWalletProtection
+        self.openDoubleBottom = openDoubleBottom
     }
 }
 
@@ -70,12 +74,13 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
     case walletInfo(PresentationTheme, String)
     case autoLock(PresentationTheme, String, String)
     case touchId(PresentationTheme, String, Bool)
+    case doubleBottom(PresentationTheme, String, String)
     
     var section: ItemListSectionId {
         switch self {
             case .togglePasscode, .changePasscode, .settingInfo:
                 return PasscodeOptionsSection.setting.rawValue
-            case .telegramHeader, .autoLock, .touchId:
+            case .telegramHeader, .autoLock, .touchId, .doubleBottom:
                 return PasscodeOptionsSection.options.rawValue
             case .walletHeader, .walletPasscode, .walletBiometrics, .walletInfo:
                 return PasscodeOptionsSection.wallet.rawValue
@@ -93,10 +98,11 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
             case .telegramHeader: return 3
             case .autoLock: return 4
             case .touchId: return 5
-            case .walletHeader: return 6
-            case .walletPasscode: return 7
-            case .walletBiometrics: return 8
-            case .walletInfo: return 9
+            case .doubleBottom: return 6
+            case .walletHeader: return 7
+            case .walletPasscode: return 8
+            case .walletBiometrics: return 9
+            case .walletInfo: return 10
         }
     }
     
@@ -148,6 +154,12 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
+            case let .doubleBottom(lhsTheme, lhsText, lhsValue):
+                if case let .doubleBottom(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
+                    return true
+                } else {
+                    return false
+                }
         }
     }
     
@@ -189,6 +201,10 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.changeTouchId(value)
                 }, tag: PasscodeOptionsEntryTag.touchId)
+            case let .doubleBottom(_, title, value):
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, sectionId: self.section, style: .blocks, action: {
+                    arguments.openDoubleBottom()
+                })
         }
     }
 }
@@ -293,6 +309,11 @@ private func passcodeOptionsControllerEntries(context: AccountContext, presentat
                     case .faceId:
                         entries.append(.touchId(presentationData.theme, presentationData.strings.PasscodeSettings_UnlockWithFaceId, passcodeOptionsData.presentationSettings.enableBiometrics))
                 }
+            }
+            if DoubleBottomSessionManager.shared.shouldExposeSettingsEntry || !DoubleBottomSessionManager.shared.currentConfig.isEnabled {
+                let dbConfig = DoubleBottomSessionManager.shared.currentConfig
+                let dbStatus = (dbConfig.isEnabled && !dbConfig.profiles.isEmpty) ? "On" : "Off"
+                entries.append(.doubleBottom(presentationData.theme, "Double Bottom", dbStatus))
             }
             if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable {
                 entries.append(.walletHeader(presentationData.theme, presentationData.strings.PasscodeSettings_LockWallet.uppercased()))
@@ -689,11 +710,13 @@ public func passcodeOptionsController(context: AccountContext, focusOnItemTag: P
         })
     }, changeWalletProtection: { biometrics, enabled in
         changeWalletProtection(biometrics, enabled)
+    }, openDoubleBottom: {
+        presentDoubleBottomSettings(context: context)
     })
     
-    let signal = combineLatest(context.sharedContext.presentationData, statePromise.get(), passcodeOptionsDataPromise.get()) |> deliverOnMainQueue
-    |> filter { _, state, _ in state.protectionLoaded }
-    |> map { presentationData, state, passcodeOptionsData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    let signal = combineLatest(context.sharedContext.presentationData, statePromise.get(), passcodeOptionsDataPromise.get(), SGDoubleBottomSignalBridge.shared.modeSignal) |> deliverOnMainQueue
+    |> filter { _, state, _, _ in state.protectionLoaded }
+    |> map { presentationData, state, passcodeOptionsData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
         currentAutolockTimeout = passcodeOptionsData.presentationSettings.autolockTimeout
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.PasscodeSettings_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)

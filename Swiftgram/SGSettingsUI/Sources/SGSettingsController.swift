@@ -27,6 +27,7 @@ import UndoUI
 
 private enum SGControllerSection: Int32, SGItemListSection {
     case search
+    case doubleBottom
     case trending
     case content
     case tabs
@@ -155,6 +156,12 @@ private func SGControllerEntries(presentationData: PresentationData, callListSet
     
     entries.append(.searchInput(id: id.count, section: .search, title: NSAttributedString(string: "🔍"), text: state.searchQuery ?? "", placeholder: strings.Common_Search))
     
+    if DoubleBottomSessionManager.shared.shouldExposeSettingsEntry || !DoubleBottomSessionManager.shared.currentConfig.isEnabled {
+        entries.append(.header(id: id.count, section: .doubleBottom, text: "DOUBLE BOTTOM", badge: nil))
+        entries.append(.disclosure(id: id.count, section: .doubleBottom, link: .doubleBottom, text: "Double Bottom"))
+    } else {
+        id.increment(2)
+    }
     
     if SGSimpleSettings.shared.canUseNY {
         entries.append(.header(id: id.count, section: .trending, text: i18n("Settings.NY.Header", lang), badge: newStr))
@@ -336,9 +343,6 @@ private func SGControllerEntries(presentationData: PresentationData, callListSet
     entries.append(.toggle(id: id.count, section: .other, settingName: .hidePhoneInSettings, value: SGSimpleSettings.shared.hidePhoneInSettings, text: i18n("Settings.HidePhoneInSettingsUI", lang), enabled: true))
     entries.append(.notice(id: id.count, section: .other, text: i18n("Settings.HidePhoneInSettingsUI.Notice", lang)))
     entries.append(.toggle(id: id.count, section: .other, settingName: .hideAccountInNotifications, value: SGSimpleSettings.shared.hideAccountInNotifications, text: i18n("Settings.HideAccountInNotifications", lang), enabled: true))
-    if DoubleBottomSessionManager.shared.shouldExposeSettingsEntry || !DoubleBottomSessionManager.shared.currentConfig.isEnabled {
-        entries.append(.disclosure(id: id.count, section: .other, link: .doubleBottom, text: "Double Bottom"))
-    }
     
     return filterSGItemListUIEntrires(entries: entries, by: state.searchQuery)
 }
@@ -720,7 +724,8 @@ public func sgSettingsController(context: AccountContext/*, focusOnItemTag: Int?
     contentSettingsConfiguration.set(.single(nil)
     |> then(updatedContentSettingsConfiguration))
     
-    let signal = combineLatest(simplePromise.get(), /*sliderPromise.get(),*/ statePromise.get(), context.sharedContext.presentationData, sharedData, preferences, contentSettingsConfiguration.get(),
+    let refreshTrigger = combineLatest(simplePromise.get(), SGDoubleBottomSignalBridge.shared.modeSignal)
+    let signal = combineLatest(refreshTrigger, /*sliderPromise.get(),*/ statePromise.get(), context.sharedContext.presentationData, sharedData, preferences, contentSettingsConfiguration.get(),
         context.engine.accountData.observeAvailableColorOptions(scope: .replies),
         context.engine.accountData.observeAvailableColorOptions(scope: .profile)
     )

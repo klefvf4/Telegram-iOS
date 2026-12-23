@@ -1,6 +1,7 @@
 // MARK: Swiftgram
 import SGAPIToken
 import SGAPIWebSettings
+import SGDoubleBottom
 //
 import Foundation
 import UIKit
@@ -2270,8 +2271,13 @@ public final class ChatListNode: ListViewImpl {
         }
         |> distinctUntilChanged
         
-        let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,
+        let hideArchivedFolderByDefaultWithDoubleBottom = combineLatest(
             hideArchivedFolderByDefault,
+            SGDoubleBottomSignalBridge.shared.modeSignal
+        )
+        
+        let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,
+            hideArchivedFolderByDefaultWithDoubleBottom,
             displayArchiveIntro,
             storageInfo,
             savedMessagesPeer,
@@ -2281,7 +2287,8 @@ public final class ChatListNode: ListViewImpl {
             chatListFilters,
             accountIsPremium
         )
-        |> mapToQueue { (hideArchivedFolderByDefault, displayArchiveIntro, storageInfo, savedMessagesPeer, updateAndFilter, state, contacts, chatListFilters, accountIsPremiumAndPeer: ChatListNodeAccountPeerState) -> Signal<ChatListNodeListViewTransition, NoError> in
+        |> mapToQueue { (hideArchivedFolderByDefaultAndMode, displayArchiveIntro, storageInfo, savedMessagesPeer, updateAndFilter, state, contacts, chatListFilters, accountIsPremiumAndPeer: ChatListNodeAccountPeerState) -> Signal<ChatListNodeListViewTransition, NoError> in
+            let (hideArchivedFolderByDefault, _) = hideArchivedFolderByDefaultAndMode
             let (update, filter) = updateAndFilter
             let accountIsPremium = accountIsPremiumAndPeer.isPremium
             

@@ -3,9 +3,10 @@ import UIKit
 import SwiftSignalKit
 import TelegramCore
 import AccountContext
+import PasscodeCore
 import SGDoubleBottom
 
-func presentDoubleBottomSettings(context: AccountContext) {
+public func presentDoubleBottomSettings(context: AccountContext) {
     let controller = SGDoubleBottomSettingsViewController(context: context)
     let navigationController = UINavigationController(rootViewController: controller)
     presentTopViewController(navigationController)
@@ -31,11 +32,12 @@ private func peerDisplayTitle(_ peer: EnginePeer) -> String {
 }
 
 private func presentTopViewController(_ controller: UIViewController) {
-    let keyWindow = UIApplication.shared.connectedScenes
+    let windows = UIApplication.shared.connectedScenes
         .compactMap { $0 as? UIWindowScene }
         .flatMap { $0.windows }
-        .first { $0.isKeyWindow }
-    var top = keyWindow?.rootViewController
+    let targetWindow = windows.first { $0.isKeyWindow && $0.rootViewController != nil }
+        ?? windows.first { $0.rootViewController != nil }
+    var top = targetWindow?.rootViewController
     while let presented = top?.presentedViewController {
         top = presented
     }
@@ -45,7 +47,9 @@ private func presentTopViewController(_ controller: UIViewController) {
 private final class SGDoubleBottomSettingsViewController: UITableViewController {
     private let context: AccountContext
     private let accountsDisposable = MetaDisposable()
+    private let accessChallengeDisposable = MetaDisposable()
     private var accounts: [AccountWithInfo] = []
+    private var accessChallenge: PostboxAccessChallengeData = .none
 
     init(context: AccountContext) {
         self.context = context
@@ -59,6 +63,7 @@ private final class SGDoubleBottomSettingsViewController: UITableViewController 
 
     deinit {
         self.accountsDisposable.dispose()
+        self.accessChallengeDisposable.dispose()
     }
 
     override func viewDidLoad() {
@@ -69,6 +74,7 @@ private final class SGDoubleBottomSettingsViewController: UITableViewController 
             action: #selector(self.donePressed)
         )
         self.loadAccounts()
+        self.loadAccessChallenge()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -82,6 +88,15 @@ private final class SGDoubleBottomSettingsViewController: UITableViewController 
             |> deliverOnMainQueue
         self.accountsDisposable.set(signal.start(next: { [weak self] _, accounts in
             self?.accounts = accounts
+            self?.tableView.reloadData()
+        }))
+    }
+
+    private func loadAccessChallenge() {
+        let signal = self.context.sharedContext.accountManager.accessChallengeData()
+            |> deliverOnMainQueue
+        self.accessChallengeDisposable.set(signal.start(next: { [weak self] view in
+            self?.accessChallenge = view.data
             self?.tableView.reloadData()
         }))
     }
@@ -113,6 +128,9 @@ private final class SGDoubleBottomSettingsViewController: UITableViewController 
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 0 {
+            if case .none = self.accessChallenge {
+                return "Passcode Lock is currently OFF. Enable Passcode & Face ID in Settings → Privacy & Security so the lock screen appears."
+            }
             return "Unlocking with your primary passcode shows everything. Unlocking with the decoy passcode hides all checked accounts and chats."
         }
         return nil
@@ -121,7 +139,7 @@ private final class SGDoubleBottomSettingsViewController: UITableViewController 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
         case 0:
-            return 2
+            return 3
         case 1:
             return max(1, self.accounts.count)
         case 2:
@@ -149,12 +167,22 @@ private final class SGDoubleBottomSettingsViewController: UITableViewController 
                 toggle.addTarget(self, action: #selector(self.enableSwitchChanged(_:)), for: .valueChanged)
                 cell.accessoryView = toggle
                 return cell
-            } else {
+            } else if indexPath.row == 1 {
                 let cell = tableView.dequeueReusableCell(withIdentifier: "ValueCell")
                     ?? UITableViewCell(style: .value1, reuseIdentifier: "ValueCell")
                 cell.textLabel?.text = "Decoy Passcode"
                 cell.detailTextLabel?.text = profile != nil ? "Set" : "Not set"
                 cell.accessoryType = .disclosureIndicator
+                return cell
+            } else {
+                let cell = tableView.dequeueReusableCell(withIdentifier: "BiometricsCell")
+                    ?? UITableViewCell(style: .default, reuseIdentifier: "BiometricsCell")
+                cell.textLabel?.text = "Disable Face ID / Touch ID"
+                cell.selectionStyle = .none
+                let toggle = UISwitch()
+                toggle.isOn = config.biometricsPolicy == .disableWhenConfigured
+                toggle.addTarget(self, action: #selector(self.biometricsSwitchChanged(_:)), for: .valueChanged)
+                cell.accessoryView = toggle
                 return cell
             }
         case 1:
@@ -269,6 +297,11 @@ private final class SGDoubleBottomSettingsViewController: UITableViewController 
         }
     }
 
+    @objc private func biometricsSwitchChanged(_ sender: UISwitch) {
+        let policy: DoubleBottomBiometricsPolicy = sender.isOn ? .disableWhenConfigured : .openFullAccess
+        let _ = try? DoubleBottomSessionManager.shared.setBiometricsPolicy(policy)
+    }
+
     private func ensureProfile(completion: @escaping (DoubleBottomProfile) -> Void) {
         if let profile = self.activeProfile {
             completion(profile)
@@ -281,20 +314,88 @@ private final class SGDoubleBottomSettingsViewController: UITableViewController 
         }
     }
 
+    private func requiredNumericDigits() -> Int? {
+        switch self.accessChallenge {
+        case .none, .plaintextPassword:
+            return nil
+        case let .numericalPassword(value):
+            return value.count == 6 ? 6 : 4
+        case let .secured(_, kind):
+            switch kind {
+            case .digits4:
+                return 4
+            case .digits6:
+                return 6
+            case .alphanumeric:
+                return nil
+            }
+        }
+    }
+
+    private func matchesPrimaryPasscode(_ code: String) -> Bool {
+        switch self.accessChallenge {
+        case .none:
+            return false
+        case let .numericalPassword(value), let .plaintextPassword(value):
+            return code == value
+        case .secured:
+            let reference = passcodeCredentialReference(from: self.accessChallenge)
+            if let session = try? PasscodeCredentialStore.shared.verify(code, reference: reference, scope: .appUnlock) {
+                session.invalidate()
+                return true
+            }
+            return false
+        }
+    }
+
     private func promptPasscode(completion: ((DoubleBottomProfile?) -> Void)?) {
         let existing = self.activeProfile
+        let requiredDigits = self.requiredNumericDigits()
+        let isAlphanumeric: Bool
+        switch self.accessChallenge {
+        case .plaintextPassword:
+            isAlphanumeric = true
+        case let .secured(_, kind):
+            isAlphanumeric = (kind == .alphanumeric)
+        default:
+            isAlphanumeric = false
+        }
+
+        let formatHint: String
+        if let requiredDigits {
+            formatHint = "Enter a \(requiredDigits)-digit passcode different from your primary passcode."
+        } else if isAlphanumeric {
+            formatHint = "Enter a passcode different from your primary passcode."
+        } else {
+            formatHint = "Enter a passcode (e.g. 1112) different from your primary passcode."
+        }
+
         let alert = UIAlertController(
             title: existing == nil ? "Set Decoy Passcode" : "Change Decoy Passcode",
-            message: "Enter a passcode (e.g. 1112) different from your primary passcode.",
+            message: formatHint,
             preferredStyle: .alert
         )
         alert.addTextField { tf in
-            tf.placeholder = "Decoy passcode"
+            tf.placeholder = requiredDigits.map { "\($0)-digit passcode" } ?? "Decoy passcode"
             tf.isSecureTextEntry = true
-            tf.keyboardType = .numberPad
+            tf.keyboardType = isAlphanumeric ? .default : .numberPad
         }
         alert.addAction(UIAlertAction(title: "Save", style: .default) { [weak self] _ in
+            guard let self else { return }
             let code = alert.textFields?.first?.text ?? ""
+            if let requiredDigits {
+                let isDigitsOnly = !code.isEmpty && code.allSatisfy { $0.isASCII && $0.isNumber }
+                if !isDigitsOnly || code.count != requiredDigits {
+                    self.showMessage("Decoy passcode must be exactly \(requiredDigits) digits to match your primary passcode format.")
+                    completion?(nil)
+                    return
+                }
+            }
+            if self.matchesPrimaryPasscode(code) {
+                self.showError(DoubleBottomError.matchesPrimaryPasscode)
+                completion?(nil)
+                return
+            }
             do {
                 let saved: DoubleBottomProfile
                 if let existing {
@@ -307,16 +408,22 @@ private final class SGDoubleBottomSettingsViewController: UITableViewController 
                     )
                 }
                 DoubleBottomSessionManager.shared.activateFullAccess()
-                self?.tableView.reloadData()
+                self.tableView.reloadData()
                 completion?(saved)
             } catch {
-                self?.showError(error)
+                self.showError(error)
                 completion?(nil)
             }
         })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
             completion?(nil)
         })
+        self.present(alert, animated: true)
+    }
+
+    private func showMessage(_ message: String) {
+        let alert = UIAlertController(title: "Double Bottom", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
         self.present(alert, animated: true)
     }
 

@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import SGDoubleBottom
 import AsyncDisplayKit
 import Display
 import TelegramCore
@@ -3219,6 +3220,11 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         }
                     }
 
+                    if case .restricted = DoubleBottomSessionManager.shared.currentMode,
+                       !DoubleBottomSessionManager.shared.isChatVisible(accountId: context.account.peerId.toInt64(), peerId: peer.id.toInt64()) {
+                        return false
+                    }
+
                     return true
                 }
 
@@ -3449,6 +3455,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                 if searchState.deletedMessageIds.contains(message.id) {
                                     continue
                                 } else if message.id.namespace == Namespaces.Message.Cloud && searchState.deletedGlobalMessageIds.contains(message.id.id) {
+                                    continue
+                                }
+                                if case .restricted = DoubleBottomSessionManager.shared.currentMode,
+                                   !DoubleBottomSessionManager.shared.isChatVisible(accountId: context.account.peerId.toInt64(), peerId: message.id.peerId.toInt64()) {
                                     continue
                                 }
                                 let headerId = listMessageDateHeaderId(timestamp: message.timestamp)
