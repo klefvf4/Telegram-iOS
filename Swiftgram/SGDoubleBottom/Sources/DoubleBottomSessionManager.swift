@@ -110,8 +110,11 @@ public final class DoubleBottomSessionManager {
     public func addProfile(
         name: String,
         passcode: String,
-        allowedAccountIds: Set<Int64>,
-        allowedChatIdsByAccount: [Int64: Set<Int64>]
+        filterMode: DoubleBottomFilterMode = .allowList,
+        allowedAccountIds: Set<Int64> = [],
+        allowedChatIdsByAccount: [Int64: Set<Int64>] = [:],
+        hiddenAccountIds: Set<Int64> = [],
+        hiddenChatIdsByAccount: [Int64: Set<Int64>] = [:]
     ) throws -> DoubleBottomProfile {
         guard !passcode.isEmpty else {
             throw DoubleBottomError.emptyPasscode
@@ -138,8 +141,11 @@ public final class DoubleBottomSessionManager {
             name: name,
             passcodeHash: hash,
             salt: salt,
+            filterMode: filterMode,
             allowedAccountIds: allowedAccountIds,
-            allowedChatIdsByAccount: allowedChatIdsByAccount
+            allowedChatIdsByAccount: allowedChatIdsByAccount,
+            hiddenAccountIds: hiddenAccountIds,
+            hiddenChatIdsByAccount: hiddenChatIdsByAccount
         )
 
         self.lock.lock()
@@ -169,8 +175,11 @@ public final class DoubleBottomSessionManager {
     public func updateProfile(
         id: UUID,
         name: String? = nil,
+        filterMode: DoubleBottomFilterMode? = nil,
         allowedAccountIds: Set<Int64>? = nil,
-        allowedChatIdsByAccount: [Int64: Set<Int64>]? = nil
+        allowedChatIdsByAccount: [Int64: Set<Int64>]? = nil,
+        hiddenAccountIds: Set<Int64>? = nil,
+        hiddenChatIdsByAccount: [Int64: Set<Int64>]? = nil
     ) throws -> DoubleBottomProfile {
         self.lock.lock()
         guard let index = self.config.profiles.firstIndex(where: { $0.id == id }) else {
@@ -183,12 +192,87 @@ public final class DoubleBottomSessionManager {
         if let name {
             profile.name = name
         }
+        if let filterMode {
+            profile.filterMode = filterMode
+        }
         if let allowedAccountIds {
             profile.allowedAccountIds = allowedAccountIds
         }
         if let allowedChatIdsByAccount {
             profile.allowedChatIdsByAccount = allowedChatIdsByAccount
         }
+        if let hiddenAccountIds {
+            profile.hiddenAccountIds = hiddenAccountIds
+        }
+        if let hiddenChatIdsByAccount {
+            profile.hiddenChatIdsByAccount = hiddenChatIdsByAccount
+        }
+        updated.profiles[index] = profile
+
+        do {
+            try self.storage.save(updated)
+        } catch {
+            self.lock.unlock()
+            throw error
+        }
+        self.config = updated
+
+        let shouldUpdateActiveProfile: Bool
+        if case let .restricted(activeProfile) = self.mode, activeProfile.id == id {
+            self.mode = .restricted(profile)
+            shouldUpdateActiveProfile = true
+        } else {
+            shouldUpdateActiveProfile = false
+        }
+        let currentObservers = shouldUpdateActiveProfile ? Array(self.observers.values) : []
+        self.lock.unlock()
+
+        for observer in currentObservers {
+            observer(.restricted(profile))
+        }
+        return profile
+    }
+
+    @discardableResult
+    public func setProfilePasscode(id: UUID, newPasscode: String) throws -> DoubleBottomProfile {
+        guard !newPasscode.isEmpty else {
+            throw DoubleBottomError.emptyPasscode
+        }
+
+        self.lock.lock()
+        let primaryVerifier = self.primaryPasscodeVerifier
+        let existingProfiles = self.config.profiles
+        self.lock.unlock()
+
+        if primaryVerifier?(newPasscode) == true {
+            throw DoubleBottomError.matchesPrimaryPasscode
+        }
+
+        for profile in existingProfiles where profile.id != id {
+            if self.hasher.verify(passcode: newPasscode, salt: profile.salt, expectedHash: profile.passcodeHash) {
+                throw DoubleBottomError.duplicatePasscode
+            }
+        }
+
+        let salt = self.hasher.generateSalt(length: 16)
+        let hash = self.hasher.hash(passcode: newPasscode, salt: salt)
+
+        self.lock.lock()
+        guard let index = self.config.profiles.firstIndex(where: { $0.id == id }) else {
+            self.lock.unlock()
+            throw DoubleBottomError.profileNotFound(id)
+        }
+        if self.config.profiles.contains(where: {
+            $0.id != id && self.hasher.verify(passcode: newPasscode, salt: $0.salt, expectedHash: $0.passcodeHash)
+        }) {
+            self.lock.unlock()
+            throw DoubleBottomError.duplicatePasscode
+        }
+
+        var updated = self.config
+        var profile = updated.profiles[index]
+        profile.salt = salt
+        profile.passcodeHash = hash
         updated.profiles[index] = profile
 
         do {
@@ -331,7 +415,12 @@ public final class DoubleBottomSessionManager {
         case .fullAccess:
             return true
         case let .restricted(profile):
-            return profile.allowedAccountIds.contains(accountId)
+            switch profile.filterMode {
+            case .allowList:
+                return profile.allowedAccountIds.contains(accountId)
+            case .hideList:
+                return !profile.hiddenAccountIds.contains(accountId)
+            }
         }
     }
 
@@ -342,7 +431,12 @@ public final class DoubleBottomSessionManager {
         case .fullAccess:
             return accounts
         case let .restricted(profile):
-            return accounts.filter { profile.allowedAccountIds.contains(id($0)) }
+            switch profile.filterMode {
+            case .allowList:
+                return accounts.filter { profile.allowedAccountIds.contains(id($0)) }
+            case .hideList:
+                return accounts.filter { !profile.hiddenAccountIds.contains(id($0)) }
+            }
         }
     }
 
@@ -362,10 +456,18 @@ public final class DoubleBottomSessionManager {
         case .fullAccess:
             return true
         case let .restricted(profile):
-            guard profile.allowedAccountIds.contains(accountId) else {
-                return false
+            switch profile.filterMode {
+            case .allowList:
+                guard profile.allowedAccountIds.contains(accountId) else {
+                    return false
+                }
+                return profile.allowedChatIdsByAccount[accountId]?.contains(peerId) == true
+            case .hideList:
+                guard !profile.hiddenAccountIds.contains(accountId) else {
+                    return false
+                }
+                return !(profile.hiddenChatIdsByAccount[accountId]?.contains(peerId) ?? false)
             }
-            return profile.allowedChatIdsByAccount[accountId]?.contains(peerId) == true
         }
     }
 
@@ -376,11 +478,20 @@ public final class DoubleBottomSessionManager {
         case .fullAccess:
             return chats
         case let .restricted(profile):
-            guard profile.allowedAccountIds.contains(accountId),
-                  let allowedPeers = profile.allowedChatIdsByAccount[accountId] else {
-                return []
+            switch profile.filterMode {
+            case .allowList:
+                guard profile.allowedAccountIds.contains(accountId),
+                      let allowedPeers = profile.allowedChatIdsByAccount[accountId] else {
+                    return []
+                }
+                return chats.filter { allowedPeers.contains(peerId($0)) }
+            case .hideList:
+                guard !profile.hiddenAccountIds.contains(accountId) else {
+                    return []
+                }
+                let hiddenPeers = profile.hiddenChatIdsByAccount[accountId] ?? []
+                return chats.filter { !hiddenPeers.contains(peerId($0)) }
             }
-            return chats.filter { allowedPeers.contains(peerId($0)) }
         }
     }
 

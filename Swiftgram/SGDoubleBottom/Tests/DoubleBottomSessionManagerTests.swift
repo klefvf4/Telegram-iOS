@@ -257,4 +257,48 @@ final class DoubleBottomSessionManagerTests: XCTestCase {
 
         XCTAssertEqual(recorded, [.locked, .fullAccess, .restricted(profile), .locked])
     }
+
+    func testHideListModeHidesSelectedAccountsAndChats() throws {
+        let storage = InMemoryDoubleBottomStorage()
+        let manager = makeManager(storage: storage, primaryCode: "1111")
+
+        let profile = try manager.addProfile(
+            name: "HideList",
+            passcode: "1112",
+            filterMode: .hideList,
+            hiddenAccountIds: [account1],
+            hiddenChatIdsByAccount: [account2: [chatA, chatC]]
+        )
+
+        // 1111 -> full access shows all accounts and chats.
+        manager.activateFullAccess()
+        XCTAssertEqual(manager.filterAccounts([account1, account2, account3], id: { $0 }), [account1, account2, account3])
+        XCTAssertTrue(manager.isChatVisible(accountId: account1, peerId: chatA))
+        XCTAssertTrue(manager.isChatVisible(accountId: account2, peerId: chatA))
+
+        // 1112 -> hide-list hides account1, and hides chatA/chatC in account2 while keeping chatB/chatD and account3.
+        let matched = manager.matchRestrictedProfile(passcode: "1112")
+        XCTAssertEqual(matched?.id, profile.id)
+        manager.activateProfile(profile)
+
+        XCTAssertEqual(manager.filterAccounts([account1, account2, account3], id: { $0 }), [account2, account3])
+        XCTAssertEqual(
+            manager.resolvePrimaryAccountId(currentPrimaryId: account1, availableAccountIds: [account1, account2, account3]),
+            account2
+        )
+        XCTAssertFalse(manager.isChatVisible(accountId: account1, peerId: chatB))
+        XCTAssertFalse(manager.isChatVisible(accountId: account2, peerId: chatA))
+        XCTAssertTrue(manager.isChatVisible(accountId: account2, peerId: chatB))
+        XCTAssertFalse(manager.isChatVisible(accountId: account2, peerId: chatC))
+        XCTAssertTrue(manager.isChatVisible(accountId: account2, peerId: chatD))
+        XCTAssertEqual(
+            manager.filterChats([chatA, chatB, chatC, chatD], accountId: account2, peerId: { $0 }),
+            [chatB, chatD]
+        )
+
+        // Update decoy passcode to 1113 and verify persistence.
+        _ = try manager.setProfilePasscode(id: profile.id, newPasscode: "1113")
+        XCTAssertNil(manager.matchRestrictedProfile(passcode: "1112"))
+        XCTAssertEqual(manager.matchRestrictedProfile(passcode: "1113")?.id, profile.id)
+    }
 }
